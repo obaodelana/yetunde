@@ -2,10 +2,21 @@ import yt_dlp
 from yt_dlp.utils import DownloadError
 import asyncio
 import time
-from typing import Optional, Dict, Any, List, Union, Tuple
+from typing import Optional, Dict, Any, List, Tuple
 
 from .enums import AudioQuality, VideoQuality, AudioFormat, VideoFormat
 from .errors import YetundeError
+
+
+class _SilentLogger:
+    def debug(self, msg: str) -> None:
+        pass
+
+    def warning(self, msg: str) -> None:
+        pass
+
+    def error(self, msg: str) -> None:
+        pass
 
 
 def get_audio_quality_format(quality: AudioQuality) -> str:
@@ -22,40 +33,60 @@ def get_video_quality_format(quality: VideoQuality) -> str:
     return f"bestvideo[height<={height}]"
 
 
+def _extract_playlist_entries(entries: Any, quiet: bool = True) -> List[str]:
+    urls: List[str] = []
+    for entry in entries or []:
+        if not entry:
+            continue
+        if entry.get('_type') == 'playlist':
+            nested_entries = entry.get('entries')
+            if nested_entries:
+                urls.extend(_extract_playlist_entries(nested_entries, quiet=quiet))
+            else:
+                nested_url = entry.get('webpage_url') or entry.get('url')
+                if nested_url:
+                    sub_urls, _ = _expand_playlist(nested_url, quiet=quiet)
+                    urls.extend(sub_urls)
+        else:
+            video_url = entry.get('webpage_url') or entry.get('url')
+            if video_url:
+                urls.append(video_url)
+    return urls
+
+
 def _expand_playlist(url: str, quiet: bool = True) -> Tuple[List[str], bool]:
-    ydl_opts = {
+    ydl_opts: Dict[str, Any] = {
         'extract_flat': True,
         'quiet': quiet,
         'no_warnings': quiet,
         'noprogress': quiet
     }
+    if quiet:
+        ydl_opts['logger'] = _SilentLogger()
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:  # type: ignore
         try:
             info = ydl.extract_info(url, download=False)
             if info and info.get('_type') == 'playlist':
-                entries = info.get('entries', []) or []
-                urls = []
-                for entry in entries:
-                    if entry:
-                        video_url = entry.get('webpage_url') or entry.get('url')
-                        if video_url:
-                            urls.append(video_url)
+                urls = _extract_playlist_entries(info.get('entries', []), quiet=quiet)
                 return urls, True
         except Exception:
             pass
     return [url], False
 
 
-async def _run_bulk_gen(func, urls: List[str], quiet: bool = True, **kwargs):
-    expanded_urls = []
-    
-    async def _expand_task(url: str):
-        res_urls, _ = await asyncio.to_thread(_expand_playlist, url, quiet)
-        return res_urls
-        
-    expansion_tasks = [_expand_task(url) for url in urls]
-    for res_urls in await asyncio.gather(*expansion_tasks):
-        expanded_urls.extend(res_urls)
+async def _run_bulk_gen(func, urls: List[str], quiet: bool = True, already_expanded: bool = False, **kwargs):
+    if already_expanded:
+        expanded_urls = list(urls)
+    else:
+        expanded_urls = []
+
+        async def _expand_task(url: str):
+            res_urls, _ = await asyncio.to_thread(_expand_playlist, url, quiet)
+            return res_urls
+
+        expansion_tasks = [_expand_task(url) for url in urls]
+        for res_urls in await asyncio.gather(*expansion_tasks):
+            expanded_urls.extend(res_urls)
 
     async def _wrapped_download(url: str):
         try:
@@ -127,10 +158,12 @@ def _simplify_info(info_dict: Dict[str, Any], original_url: str, default_quality
         res = None
         if info_dict.get('height'):
             res = f"{info_dict.get('height')}p"
-        elif info_dict.get('resolution'):
+        elif info_dict.get('resolution') and info_dict.get('resolution') != 'audio only':
             res = info_dict.get('resolution')
         elif info_dict.get('abr'):
             res = f"{int(info_dict.get('abr', 0))}kbps"
+        elif info_dict.get('resolution'):
+            res = info_dict.get('resolution')
         elif info_dict.get('format_note'):
             res = info_dict.get('format_note')
 
@@ -148,7 +181,11 @@ def _simplify_info(info_dict: Dict[str, Any], original_url: str, default_quality
 
 def _run_ydl(ydl_opts: Dict[str, Any], url: str) -> Dict[str, Any]:
     ydl_opts["noplaylist"] = True
-    retries = ydl_opts.get("retries") or 3
+    if ydl_opts.get("quiet"):
+        ydl_opts.setdefault("logger", _SilentLogger())
+    retries = ydl_opts.get("retries")
+    if retries is None:
+        retries = 3
     last_exception = None
 
     for attempt in range(retries + 1):

@@ -50,7 +50,8 @@ def audio_download(
                 quality=quality,
                 filename=filename,
                 retries=retries,
-                quiet=quiet
+                quiet=quiet,
+                already_expanded=True
             )
         return _audio_download_single(
             url,
@@ -93,7 +94,8 @@ def video_download(
                 quality=quality,
                 filename=filename,
                 retries=retries,
-                quiet=quiet
+                quiet=quiet,
+                already_expanded=True
             )
         return _video_download_single(
             url,
@@ -136,7 +138,8 @@ def download(
                 quality=quality,
                 filename=filename,
                 retries=retries,
-                quiet=quiet
+                quiet=quiet,
+                already_expanded=True
             )
         return _download_single(
             url,
