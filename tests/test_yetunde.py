@@ -217,5 +217,111 @@ class TestYetunde(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TypeError):
             video_download("http://example.com", VideoFormat.MP4)
 
+    @patch('time.sleep')
+    @patch('yt_dlp.YoutubeDL')
+    async def test_audio_quality_prefers_bitrate_over_audio_only_resolution(self, mock_ydl, mock_sleep):
+        mock_instance = MagicMock()
+        mock_instance.extract_info.return_value = {
+            "title": "Test Audio",
+            "_filename": "test.mp3",
+            "resolution": "audio only",
+            "abr": 128.4
+        }
+        mock_ydl.return_value.__enter__.return_value = mock_instance
+
+        result = audio_download("http://example.com/audio", format=AudioFormat.MP3, quality=AudioQuality.HIGH)
+
+        self.assertEqual(result["quality"], "128kbps")
+
+    @patch('time.sleep')
+    @patch('yt_dlp.YoutubeDL')
+    async def test_retries_zero_does_not_retry(self, mock_ydl, mock_sleep):
+        from yetunde import YetundeError
+        mock_instance = MagicMock()
+
+        def extract_side_effect(url, download=True):
+            if not download:
+                return {"_type": "video"}
+            raise RuntimeError("boom")
+
+        mock_instance.extract_info.side_effect = extract_side_effect
+        mock_ydl.return_value.__enter__.return_value = mock_instance
+
+        with self.assertRaises(YetundeError):
+            download("http://example.com/fail", retries=0)
+
+        # 1 call for _expand_playlist + 1 call for single download attempt (no retries)
+        self.assertEqual(mock_ydl.call_count, 2)
+        mock_sleep.assert_not_called()
+
+    @patch('yt_dlp.YoutubeDL')
+    async def test_nested_channel_playlist_expansion(self, mock_ydl):
+        mock_instance = MagicMock()
+        flat_extract_calls = []
+
+        def extract_info_side_effect(url, download=True):
+            if not download:
+                flat_extract_calls.append(url)
+                if url == "http://example.com/@channel":
+                    return {
+                        "_type": "playlist",
+                        "entries": [
+                            {"_type": "playlist", "webpage_url": "http://example.com/@channel/videos"},
+                            {"_type": "playlist", "webpage_url": "http://example.com/@channel/shorts"},
+                        ]
+                    }
+                if url == "http://example.com/@channel/videos":
+                    return {
+                        "_type": "playlist",
+                        "entries": [{"webpage_url": "http://example.com/v1"}]
+                    }
+                if url == "http://example.com/@channel/shorts":
+                    return {
+                        "_type": "playlist",
+                        "entries": [{"webpage_url": "http://example.com/s1"}]
+                    }
+                return {"_type": "video"}
+            return {
+                "_filename": f"{url.split('/')[-1]}.mp4",
+                "height": 720
+            }
+
+        mock_instance.extract_info.side_effect = extract_info_side_effect
+        mock_ydl.return_value.__enter__.return_value = mock_instance
+
+        # Single channel URL should flatten nested tabs and not re-expand individual videos
+        results = []
+        async for res in download("http://example.com/@channel"):
+            results.append(res)
+
+        self.assertEqual({r["url"] for r in results}, {"http://example.com/v1", "http://example.com/s1"})
+        self.assertEqual(flat_extract_calls, [
+            "http://example.com/@channel",
+            "http://example.com/@channel/videos",
+            "http://example.com/@channel/shorts",
+        ])
+
+        # Passing the channel inside a list should also flatten nested tabs
+        flat_extract_calls.clear()
+        list_results = []
+        async for res in download(["http://example.com/@channel"]):
+            list_results.append(res)
+        self.assertEqual({r["url"] for r in list_results}, {"http://example.com/v1", "http://example.com/s1"})
+
+    @patch('yt_dlp.YoutubeDL')
+    async def test_quiet_sets_silent_logger(self, mock_ydl):
+        mock_instance = MagicMock()
+        mock_instance.extract_info.return_value = {
+            "_filename": "test.mp4",
+            "height": 720
+        }
+        mock_ydl.return_value.__enter__.return_value = mock_instance
+
+        download("http://example.com/video", quiet=True)
+        for call in mock_ydl.call_args_list:
+            opts = call[0][0]
+            self.assertIn("logger", opts)
+            self.assertTrue(hasattr(opts["logger"], "error"))
+
 if __name__ == '__main__':
     unittest.main()
