@@ -1,4 +1,4 @@
-from typing import Optional, Union, List, Any
+from typing import Optional, Union, List, Any, Callable, Dict
 
 from .enums import AudioQuality, VideoQuality, AudioFormat, VideoFormat
 from .core import (
@@ -27,7 +27,10 @@ def audio_download(
     quality: AudioQuality = AudioQuality.HIGH,
     filename: Optional[str] = None,
     retries: int = 3,
-    quiet: bool = True
+    quiet: bool = True,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    on_total: Optional[Callable[[int], None]] = None,
 ):
     if isinstance(url, list):
         urls = _handle_url_input(url)
@@ -38,7 +41,10 @@ def audio_download(
             quality=quality,
             filename=filename,
             retries=retries,
-            quiet=quiet
+            quiet=quiet,
+            progress_hook=progress_hook,
+            postprocessor_hook=postprocessor_hook,
+            on_total=on_total,
         )
     if isinstance(url, str):
         expanded_urls, is_playlist = _expand_playlist(url, quiet=quiet)
@@ -51,7 +57,10 @@ def audio_download(
                 filename=filename,
                 retries=retries,
                 quiet=quiet,
-                already_expanded=True
+                already_expanded=True,
+                progress_hook=progress_hook,
+                postprocessor_hook=postprocessor_hook,
+                on_total=on_total,
             )
         return _audio_download_single(
             url,
@@ -59,7 +68,9 @@ def audio_download(
             quality=quality,
             filename=filename,
             retries=retries,
-            quiet=quiet
+            quiet=quiet,
+            progress_hook=progress_hook,
+            postprocessor_hook=postprocessor_hook,
         )
     raise ValueError("url must be a string or a list of strings")
 
@@ -71,7 +82,10 @@ def video_download(
     quality: VideoQuality = VideoQuality.RES_1080P,
     filename: Optional[str] = None,
     retries: int = 3,
-    quiet: bool = True
+    quiet: bool = True,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    on_total: Optional[Callable[[int], None]] = None,
 ):
     if isinstance(url, list):
         urls = _handle_url_input(url)
@@ -82,7 +96,10 @@ def video_download(
             quality=quality,
             filename=filename,
             retries=retries,
-            quiet=quiet
+            quiet=quiet,
+            progress_hook=progress_hook,
+            postprocessor_hook=postprocessor_hook,
+            on_total=on_total,
         )
     if isinstance(url, str):
         expanded_urls, is_playlist = _expand_playlist(url, quiet=quiet)
@@ -95,7 +112,10 @@ def video_download(
                 filename=filename,
                 retries=retries,
                 quiet=quiet,
-                already_expanded=True
+                already_expanded=True,
+                progress_hook=progress_hook,
+                postprocessor_hook=postprocessor_hook,
+                on_total=on_total,
             )
         return _video_download_single(
             url,
@@ -103,7 +123,9 @@ def video_download(
             quality=quality,
             filename=filename,
             retries=retries,
-            quiet=quiet
+            quiet=quiet,
+            progress_hook=progress_hook,
+            postprocessor_hook=postprocessor_hook,
         )
     raise ValueError("url must be a string or a list of strings")
 
@@ -115,7 +137,10 @@ def download(
     quality: VideoQuality = VideoQuality.RES_1080P,
     filename: Optional[str] = None,
     retries: int = 3,
-    quiet: bool = True
+    quiet: bool = True,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    on_total: Optional[Callable[[int], None]] = None,
 ):
     if isinstance(url, list):
         urls = _handle_url_input(url)
@@ -126,7 +151,10 @@ def download(
             quality=quality,
             filename=filename,
             retries=retries,
-            quiet=quiet
+            quiet=quiet,
+            progress_hook=progress_hook,
+            postprocessor_hook=postprocessor_hook,
+            on_total=on_total,
         )
     if isinstance(url, str):
         expanded_urls, is_playlist = _expand_playlist(url, quiet=quiet)
@@ -139,7 +167,10 @@ def download(
                 filename=filename,
                 retries=retries,
                 quiet=quiet,
-                already_expanded=True
+                already_expanded=True,
+                progress_hook=progress_hook,
+                postprocessor_hook=postprocessor_hook,
+                on_total=on_total,
             )
         return _download_single(
             url,
@@ -147,6 +178,8 @@ def download(
             quality=quality,
             filename=filename,
             retries=retries,
-            quiet=quiet
+            quiet=quiet,
+            progress_hook=progress_hook,
+            postprocessor_hook=postprocessor_hook,
         )
     raise ValueError("url must be a string or a list of strings")

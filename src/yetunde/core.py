@@ -2,7 +2,7 @@ import yt_dlp
 from yt_dlp.utils import DownloadError
 import asyncio
 import time
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Callable
 
 from .enums import AudioQuality, VideoQuality, AudioFormat, VideoFormat
 from .errors import YetundeError
@@ -74,7 +74,14 @@ def _expand_playlist(url: str, quiet: bool = True) -> Tuple[List[str], bool]:
     return [url], False
 
 
-async def _run_bulk_gen(func, urls: List[str], quiet: bool = True, already_expanded: bool = False, **kwargs):
+async def _run_bulk_gen(
+    func,
+    urls: List[str],
+    quiet: bool = True,
+    already_expanded: bool = False,
+    on_total: Optional[Callable[[int], None]] = None,
+    **kwargs
+):
     if already_expanded:
         expanded_urls = list(urls)
     else:
@@ -87,6 +94,9 @@ async def _run_bulk_gen(func, urls: List[str], quiet: bool = True, already_expan
         expansion_tasks = [_expand_task(url) for url in urls]
         for res_urls in await asyncio.gather(*expansion_tasks):
             expanded_urls.extend(res_urls)
+
+    if on_total is not None:
+        on_total(len(expanded_urls))
 
     async def _wrapped_download(url: str):
         try:
@@ -240,6 +250,18 @@ def _run_ydl(ydl_opts: Dict[str, Any], url: str) -> Dict[str, Any]:
     )
 
 
+def _attach_hooks(
+    ydl_opts: Dict[str, Any],
+    url: str,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+) -> None:
+    if progress_hook is not None:
+        ydl_opts['progress_hooks'] = [lambda d: progress_hook(url, d)]
+    if postprocessor_hook is not None:
+        ydl_opts['postprocessor_hooks'] = [lambda d: postprocessor_hook(url, d)]
+
+
 def _audio_download_single(
     url: str,
     format: AudioFormat = AudioFormat.MP3,
@@ -247,11 +269,13 @@ def _audio_download_single(
     *,
     filename: Optional[str] = None,
     retries: int = 3,
-    quiet: bool = True
+    quiet: bool = True,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     audio_format_str = get_audio_quality_format(quality)
 
-    ydl_opts = {
+    ydl_opts: Dict[str, Any] = {
         'format': audio_format_str,
         'retries': retries,
         'quiet': quiet,
@@ -266,6 +290,7 @@ def _audio_download_single(
     if filename:
         ydl_opts['outtmpl'] = filename
 
+    _attach_hooks(ydl_opts, url, progress_hook, postprocessor_hook)
     info_dict = _run_ydl(ydl_opts, url)
     return _simplify_info(info_dict, url, quality)
 
@@ -277,11 +302,13 @@ def _video_download_single(
     *,
     filename: Optional[str] = None,
     retries: int = 3,
-    quiet: bool = True
+    quiet: bool = True,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     video_format_str = get_video_quality_format(quality)
 
-    ydl_opts = {
+    ydl_opts: Dict[str, Any] = {
         'format': video_format_str,
         'retries': retries,
         'quiet': quiet,
@@ -297,6 +324,7 @@ def _video_download_single(
     if filename:
         ydl_opts['outtmpl'] = filename
 
+    _attach_hooks(ydl_opts, url, progress_hook, postprocessor_hook)
     info_dict = _run_ydl(ydl_opts, url)
     return _simplify_info(info_dict, url, quality)
 
@@ -308,13 +336,15 @@ def _download_single(
     *,
     filename: Optional[str] = None,
     retries: int = 3,
-    quiet: bool = True
+    quiet: bool = True,
+    progress_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+    postprocessor_hook: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     # Download merged video + audio
     video_format_str = get_video_quality_format(quality)
     combined_format = f"{video_format_str}+bestaudio/best"
 
-    ydl_opts = {
+    ydl_opts: Dict[str, Any] = {
         'format': combined_format,
         'retries': retries,
         'quiet': quiet,
@@ -330,5 +360,6 @@ def _download_single(
     if filename:
         ydl_opts['outtmpl'] = filename
 
+    _attach_hooks(ydl_opts, url, progress_hook, postprocessor_hook)
     info_dict = _run_ydl(ydl_opts, url)
     return _simplify_info(info_dict, url, quality)

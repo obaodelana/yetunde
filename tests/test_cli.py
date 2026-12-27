@@ -150,6 +150,83 @@ class TestYetundeCLI(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Download failed", stderr.getvalue())
 
+    @patch("yetunde.cli.audio_download")
+    @patch("yetunde.cli.Console")
+    def test_cli_tty_enables_rich_progress_hooks(self, mock_console_cls, mock_audio):
+        from rich.console import Console
+
+        buf = io.StringIO()
+        real_console = Console(file=buf, force_terminal=True, width=100)
+        mock_console_cls.return_value = real_console
+
+        def fake_audio(url, **kwargs):
+            self.assertIn("progress_hook", kwargs)
+            self.assertIn("postprocessor_hook", kwargs)
+            self.assertIn("on_total", kwargs)
+            kwargs["progress_hook"](url, {
+                "status": "downloading",
+                "downloaded_bytes": 500,
+                "total_bytes": 1000,
+                "speed": 250.0,
+                "eta": 2,
+                "info_dict": {"title": "My Track"},
+            })
+            kwargs["progress_hook"](url, {
+                "status": "finished",
+                "downloaded_bytes": 1000,
+                "total_bytes": 1000,
+                "info_dict": {"title": "My Track"},
+            })
+            kwargs["postprocessor_hook"](url, {
+                "status": "started",
+                "postprocessor": "FFmpegExtractAudio",
+                "info_dict": {"title": "My Track"},
+            })
+            return {"quality": "128kbps", "path": "/tmp/my_track.mp3", "url": url}
+
+        mock_audio.side_effect = fake_audio
+
+        code = main(["audio", "https://example.com/a"])
+        self.assertEqual(code, 0)
+        output = buf.getvalue()
+        self.assertIn("/tmp/my_track.mp3", output)
+        self.assertIn("128kbps", output)
+
+    @patch("yetunde.cli.download")
+    @patch("yetunde.cli.Console")
+    def test_cli_tty_playlist_progress_overall_and_per_track(self, mock_console_cls, mock_download):
+        from rich.console import Console
+
+        buf = io.StringIO()
+        real_console = Console(file=buf, force_terminal=True, width=100)
+        mock_console_cls.return_value = real_console
+
+        def fake_download(urls, **kwargs):
+            async def gen():
+                kwargs["on_total"](2)
+                kwargs["progress_hook"]("https://example.com/1", {
+                    "status": "downloading",
+                    "downloaded_bytes": 100,
+                    "total_bytes": 200,
+                    "info_dict": {"title": "Track One"},
+                })
+                yield {"quality": "720p", "path": "/tmp/t1.mp4", "url": "https://example.com/1"}
+                kwargs["postprocessor_hook"]("https://example.com/2", {
+                    "status": "started",
+                    "postprocessor": "FFmpegMerger",
+                    "info_dict": {"title": "Track Two"},
+                })
+                yield {"status": "error", "url": "https://example.com/2", "error": "Unavailable"}
+            return gen()
+
+        mock_download.side_effect = fake_download
+
+        code = main(["video", "https://example.com/1", "https://example.com/2"])
+        self.assertEqual(code, 1)
+        output = buf.getvalue()
+        self.assertIn("/tmp/t1.mp4", output)
+        self.assertIn("Unavailable", output)
+
 
 if __name__ == "__main__":
     unittest.main()

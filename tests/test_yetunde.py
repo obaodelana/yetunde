@@ -323,5 +323,50 @@ class TestYetunde(unittest.IsolatedAsyncioTestCase):
             self.assertIn("logger", opts)
             self.assertTrue(hasattr(opts["logger"], "error"))
 
+    @patch('yt_dlp.YoutubeDL')
+    async def test_progress_and_postprocessor_hooks_forwarded(self, mock_ydl):
+        mock_instance = MagicMock()
+        mock_instance.extract_info.return_value = {
+            "_filename": "test.mp3",
+            "abr": 128,
+        }
+        mock_ydl.return_value.__enter__.return_value = mock_instance
+
+        progress_events = []
+        pp_events = []
+
+        audio_download(
+            "http://example.com/song",
+            progress_hook=lambda url, d: progress_events.append((url, d)),
+            postprocessor_hook=lambda url, d: pp_events.append((url, d)),
+        )
+
+        dl_opts = mock_ydl.call_args_list[1][0][0]
+        self.assertIn("progress_hooks", dl_opts)
+        self.assertIn("postprocessor_hooks", dl_opts)
+
+        dl_opts["progress_hooks"][0]({"status": "downloading"})
+        dl_opts["postprocessor_hooks"][0]({"status": "started"})
+        self.assertEqual(progress_events, [("http://example.com/song", {"status": "downloading"})])
+        self.assertEqual(pp_events, [("http://example.com/song", {"status": "started"})])
+
+    @patch('yt_dlp.YoutubeDL')
+    async def test_on_total_called_for_bulk_downloads(self, mock_ydl):
+        mock_instance = MagicMock()
+        mock_instance.extract_info.return_value = {
+            "_filename": "v.mp4",
+            "height": 720,
+        }
+        mock_ydl.return_value.__enter__.return_value = mock_instance
+
+        totals = []
+        async for _ in download(
+            ["http://example.com/1", "http://example.com/2"],
+            on_total=totals.append,
+        ):
+            pass
+
+        self.assertEqual(totals, [2])
+
 if __name__ == '__main__':
     unittest.main()
